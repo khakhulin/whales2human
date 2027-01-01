@@ -125,10 +125,37 @@ def refit(x, y, tags, dates):
     return p
 
 
+def check_losses(lines):
+    # Rebuild the headline and each date from the printed probabilities.
+    from collections import Counter, defaultdict
+    cases = [line.split() for line in lines if line.startswith('case sw')]
+    sizes = Counter(row[1] for row in cases)
+    per_day = Counter(tag[:-1] for tag in sizes)
+    daily = defaultdict(lambda: [0., 0.])
+    for row in cases:
+        tag, day = row[1], row[1][:-1]
+        y = int(row[4]) == 1
+        w = 1 / (per_day[day] * sizes[tag])
+        b, c = [(float(v)-y)**2 for v in row[7:9]]
+        daily[day][0] += w*b
+        daily[day][1] += w*c
+        # Seven decimals per probability, eight per weighted difference.
+        weight = w / len(per_day)
+        assert abs(float(row[10])-weight*(b-c)) <= 5.01e-9 + weight*2.01e-7, row[:3]
+    assert len(daily) == 6
+    daily['main'] = [sum(col)/len(daily) for col in zip(*daily.values())]
+    for day, (b, c) in daily.items():
+        summary, = [s.split() for s in lines if s.startswith(day+' ')]
+        # Six decimals in the summaries, plus probability rounding.
+        for v, expected in zip((summary[11], summary[12], summary[-2]), (b, c, b-c)):
+            assert abs(float(v)-expected) <= 7.01e-7, (day, v, expected)
+
+
 def audit(folder, saved):
     ticks = records(folder)
     rows = [r.split() for r in saved.read_text().splitlines() if r.startswith('case sw')]
     assert len(rows) == len(ticks) == 194
+    check_losses(saved.read_text().splitlines())
     assert set((r[1], int(r[2])) for r in rows) == set(ticks)
     tags = np.array([key[0] for key in ticks])
     dates = np.array([t[:-1] for t in tags])
